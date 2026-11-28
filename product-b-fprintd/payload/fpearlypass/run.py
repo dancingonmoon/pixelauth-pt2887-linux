@@ -19,8 +19,8 @@ def main():
     fp_cmd = sys.argv[3:]
     fp_out = "/tmp/.fp-early-%d.out" % os.getpid()
     fd = os.open(tty, os.O_RDWR | os.O_NOCTTY)
-    os.write(fd, "\n  请触摸电源键上的指纹传感器\n  如需改用密码，请按 Esc 或回车\n\n".encode())
-    w = FpWait(fd, fp_cmd, window_s=window_s, fp_out=fp_out)
+    prompt = "\n  请触摸电源键上的指纹传感器\n  没识别到就抬手再按，可连续按几次\n  如需改用密码，请按 Esc 或回车\n\n"
+    w = FpWait(fd, fp_cmd, window_s=window_s, fp_out=fp_out, prompt=prompt)
 
     def _trace(msg):
         with open("/tmp/fp-early-trace.log", "a") as f:

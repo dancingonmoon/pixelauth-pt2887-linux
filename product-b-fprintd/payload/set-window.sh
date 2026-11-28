@@ -1,5 +1,5 @@
 #!/bin/bash
-# 调整指纹等待窗口（秒），默认 12。用法：sudo fp-earlypass-set-window 8
+# 调整指纹等待窗口（秒），默认 20。用法：sudo fp-earlypass-set-window 8
 set -eu
 [ "$(id -u)" -eq 0 ] || { echo "请用 sudo 运行"; exit 1; }
 S="${1:?用法: sudo fp-earlypass-set-window <秒数>}"

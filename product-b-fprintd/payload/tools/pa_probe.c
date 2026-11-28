@@ -436,6 +436,51 @@ int main(int argc, char **argv)
     { uint8_t ab = 0xf4; xfer(&ab, 1, "-> f4", in, &n); }
   }
 
+  /* chain2 <槽位A> <槽位B> ...：判定「按一次走遍所有候选」可行性。
+   * 第一轮正常 f2+33；之后**不发 f2**，只发 33 <下一个槽位>，看芯片
+   * 是否还认那只一直按着的手指。 */
+  if (!strcmp(mode, "chain2") && argc > 2)
+    {
+      uint8_t p = CMD_PREP;
+      uint8_t p2[2] = { CMD_VERIFY, (uint8_t) strtol(argv[2], NULL, 0) };
+
+      printf("\n准备：1 秒后 arm 槽位 %d。看到「现在按住」立刻把手指按上并【一直按住】。\n", p2[1]);
+      sleep(1);
+
+      xfer(&p, 1, "-> f2", in, &n);
+      xfer(p2, 2, "-> 33", in, &n);
+      printf("\n>>> 现在按住！\n");
+
+      int detected = 0;
+      for (int i = 0; i < 100; i++) {
+          uint8_t q = CMD_POLL; pl = xfer(&q, 1, "-> f1", in, &n);
+          if (pl > 0 && in[15] == 0xf1) { printf("\n   >>> 匹配 槽位=%u（第 %.1f 秒）\n", (unsigned)((in[16]<<8)|in[17]), i * 0.2); detected = 1; break; }
+          if (pl > 0 && in[15] == 0xf2) { printf("\n   >>> 0xf2 不匹配（手指已落下，第 %.1f 秒）\n", i * 0.2); detected = 1; break; }
+          if (i % 5 == 0) { printf("."); fflush(stdout); }
+          usleep(200000);
+      }
+      if (!detected) { printf("\n   >>> 20 秒内没检测到手指 —— 本次无效，请重跑\n"); }
+
+      for (int a = 3; a < argc; a++) {
+          uint8_t slot = (uint8_t) strtol(argv[a], NULL, 0);
+          uint8_t v[2] = { CMD_VERIFY, slot };
+          int got = 0;
+          printf("\n[不发 f2] 只发 33 %d，手指保持按住……\n", slot);
+          xfer(v, 2, "-> 33（无 f2）", in, &n);
+          for (int i = 0; i < 15; i++) {
+              uint8_t q = CMD_POLL; pl = xfer(&q, 1, "-> f1", in, &n);
+              if (pl > 0 && in[15] == 0xf1) { printf("   >>> ★ 匹配 槽位=%u\n", (unsigned)((in[16]<<8)|in[17])); got = 1; break; }
+              if (pl > 0 && in[15] == 0xf2) { printf("   >>> ★ 0xf2 不匹配 —— 芯片仍认得按住的手指\n"); got = 1; break; }
+              usleep(200000);
+          }
+          if (!got) printf("   >>> 一直 f0/其他 —— 不发 f2 不会触发检测\n");
+      }
+
+      printf("\n[收尾：解除武装]\n");
+      { uint8_t p3 = CMD_PREP; xfer(&p3, 1, "-> f2", in, &n); }
+      { uint8_t ab = 0xf4; xfer(&ab, 1, "-> f4", in, &n); }
+    }
+
   if (!strcmp(mode, "verify") || !strcmp(mode, "all")) {
     uint8_t p;
     /* ★★ 2026-09-29：`33` 的第二个字节是**目标槽位**，不是固定值！

@@ -105,6 +105,11 @@
  *       —— 这正好解释了之前"槽位 11 有记录、没索引"的状态：就是被它删的。
  *   （`00 01` 那个字段的含义仍未确定，可能是计数或索引；照实测能用的写法发即可。） */
 #define PA_CMD_DELETE    0x0c
+
+/* ★ 2026-11-28：上次匹配成功的槽位。下次 identify 优先试它，
+ *   常用手指第一轮就命中，恢复"一按就过"的体验。 */
+#define PA_LAST_SLOT_FILE "/var/lib/pixelauth-tod/last-slot"
+#define PA_PREF_MAX 3      /* 记住最近成功的 3 个槽位（换手指时也基本第一轮命中） */
 #define PA_RECORD_SLOT   0x40        /* 记录槽大小：64 字节 */
 #define PA_RECORD_DATA   0x20        /* 记录里真正有数据的部分：32 字节 */
 #define PA_ST_WAITING    0xf0
@@ -164,6 +169,9 @@ G_DEFINE_TYPE (FpiDevicePixelauth, fpi_device_pixelauth, FP_TYPE_DEVICE)
 
 /* 前向声明：verify/identify 共用的状态机要用到这些（定义在后面章节） */
 static gint     pa_match_slot      (const guint8 *buf, gsize len);
+static guint    pa_pref_load        (gint *out, guint max);
+static void     pa_pref_save        (gint slot);
+static void     pa_cand_prefer      (FpiDevicePixelauth *self, gint slot);
 static gint     pa_match_score     (const guint8 *buf, gsize len);
 static FpFinger pa_slot_to_finger  (guint slot);
 static FpPrint *pa_make_slot_print (FpDevice *device, gint slot, FpFinger finger);
@@ -452,6 +460,9 @@ verify_ssm_handler (FpiSsm *ssm, FpDevice *device)
         {
           gint slot = pa_match_slot (self->recv_buf, self->recv_len);
 
+          if (slot >= 0)
+            pa_pref_save (slot);
+
           /* 芯片是在整个已录入集合里做 1:N 匹配的。
            * identify 要我们自己造一枚"匹配到的那枚"报回去；
            * verify 则把调用者给的那枚原样报回去。 */
@@ -613,6 +624,88 @@ pa_cand_add (FpiDevicePixelauth *self, gint slot)
 
   s = (guint) slot;
   g_array_append_val (self->cand_slots, s);
+}
+
+/* 读最近的槽位历史（最新的在最前，去重，最多 max 个） */
+static guint
+pa_pref_load (gint *out, guint max)
+{
+  gchar *contents = NULL;
+  gchar **lines;
+  guint n = 0;
+
+  if (!g_file_get_contents (PA_LAST_SLOT_FILE, &contents, NULL, NULL))
+    return 0;
+
+  lines = g_strsplit (contents, "\n", -1);
+  for (guint i = 0; lines[i] && n < max; i++)
+    {
+      gchar *p = g_strstrip (lines[i]);
+      gint slot;
+      gboolean dup = FALSE;
+
+      if (*p == '\0')
+        continue;
+      slot = (gint) g_ascii_strtoll (p, NULL, 10);
+      if (slot < PA_START_SLOT || slot > PA_ENROLL_SLOT_MAX)
+        continue;
+      for (guint k = 0; k < n; k++)
+        if (out[k] == slot)
+          dup = TRUE;
+      if (!dup)
+        out[n++] = slot;
+    }
+  g_strfreev (lines);
+  g_free (contents);
+  return n;
+}
+
+/* 把这次成功的槽位放到历史最前，最多保留 PA_PREF_MAX 个 */
+static void
+pa_pref_save (gint slot)
+{
+  gint old[PA_PREF_MAX];
+  gint all[PA_PREF_MAX];
+  guint m, n = 0;
+  GString *out = g_string_new ("");
+  gchar *dir;
+
+  all[n++] = slot;
+  m = pa_pref_load (old, PA_PREF_MAX);
+  for (guint i = 0; i < m && n < PA_PREF_MAX; i++)
+    if (old[i] != slot)
+      all[n++] = old[i];
+
+  for (guint i = 0; i < n; i++)
+    g_string_append_printf (out, "%d\n", all[i]);
+
+  dir = g_path_get_dirname (PA_LAST_SLOT_FILE);
+  g_mkdir_with_parents (dir, 0700);
+  if (!g_file_set_contents (PA_LAST_SLOT_FILE, out->str, -1, NULL))
+    fp_dbg ("偏好槽位写入失败（忽略，不影响认证）");
+  g_free (dir);
+  g_string_free (out, TRUE);
+}
+
+/* 把指定槽位提到候选列表最前（不在列表里就不动） */
+static void
+pa_cand_prefer (FpiDevicePixelauth *self, gint slot)
+{
+  if (!self->cand_slots || slot < 0)
+    return;
+
+  for (guint i = 0; i < self->cand_slots->len; i++)
+    if ((gint) g_array_index (self->cand_slots, guint, i) == slot)
+      {
+        guint s;
+        if (i == 0)
+          return;
+        g_array_remove_index (self->cand_slots, i);
+        s = (guint) slot;
+        g_array_prepend_val (self->cand_slots, s);
+        fp_dbg ("候选重排：上次成功的槽位 %d 提到第一位", slot);
+        return;
+      }
 }
 
 /* 取下一个候选槽位；没有了返回 FALSE */
@@ -1551,6 +1644,14 @@ pixelauth_identify (FpDevice *device)
   if (!self->cand_slots)
     for (gint s = PA_START_SLOT; s <= PA_ENROLL_SLOT_MAX; s++)
       pa_cand_add (self, s);
+
+  /* 最近成功的槽位优先（最多 3 个，最近的在最前） */
+  {
+    gint hist[PA_PREF_MAX];
+    guint n = pa_pref_load (hist, PA_PREF_MAX);
+    for (gint i = (gint) n - 1; i >= 0; i--)
+      pa_cand_prefer (self, hist[i]);
+  }
 
   fp_dbg ("identify: 候选 %u 个槽位", self->cand_slots ? self->cand_slots->len : 0);
 

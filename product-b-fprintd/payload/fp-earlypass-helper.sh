@@ -1,12 +1,12 @@
 #!/bin/bash
 # ============================================================================
-# fpearlypass 助手（产品 B 0.3.0）：sudo 指纹等待的体验改进
+# fpearlypass 助手（产品 B 0.3.1）：sudo 指纹等待的体验改进
 #
 # 行为：
 #   · 指纹通过 → 立即通过（PAM 行必须是 sufficient）；
 #   · 指纹“按下但没认出来”→ 驱动给出结论时立即转密码；
 #   · 等待中按 回车 / Esc → 立即转密码（按键不送给 sudo）；
-#   · 等待期间终端不显示按键；都不发生 → 窗口到点（默认 12 秒）转密码。
+#   · 等待期间终端不显示按键；都不发生 → 窗口到点（默认 20 秒）转密码。
 #
 # 安装：/usr/local/bin/fp-earlypass-helper（root:root 0755）
 # 包：  /usr/local/lib/fp-earlypass/fpearlypass/*.py（root:root 0644）
@@ -16,7 +16,7 @@ set -u
 LOG=/tmp/bioauth-pam.log
 FPBIN="${FP_EARLYPASS_BIN:-/usr/local/lib/fp-earlypass}"
 STATE_DIR="${FP_EARLYPASS_STATE:-/var/lib/fpearlypass}"
-FP_WINDOW="${FP_WINDOW:-12}"
+FP_WINDOW="${FP_WINDOW:-20}"
 log() { echo "$(date '+%F %T') [fp-early] $*" >> "$LOG" 2>/dev/null; }
 
 if [ "$(id -u)" = 0 ]; then

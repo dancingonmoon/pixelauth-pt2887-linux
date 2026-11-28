@@ -108,6 +108,12 @@ if [ -f "$TOD_SO" ]; then
 else
     bad "TOD 驱动没装 —— 跑本产品的 install.sh"
 fi
+
+if [ -f "$TOD_SO" ] && strings "$TOD_SO" 2>/dev/null | grep -q 'pixelauth-tod/last-slot'; then
+    ok "驱动带「上次成功槽位优先」（0.3.1）"
+elif [ -f "$TOD_SO" ]; then
+    warn "驱动是旧版（无槽位优先）—— sudo 指纹可能要按多次才过"
+fi
 FPVER=$(dpkg-query -W -f'${Version}' fprintd 2>/dev/null || echo "")
 case "$FPVER" in
     *+pa1*)
@@ -172,7 +178,7 @@ if [ -x "$HELPER" ]; then
     [ "$OWNER" = root ] && ok "PAM 助手在（root:root）" \
                         || bad "PAM 助手属主是 ${OWNER}，必须是 root（提权风险）"
     if grep -q 'fprintd-verify' "$HELPER" 2>/dev/null; then
-        ok "助手是 0.3.0 单进程版（当前形态）"
+        ok "助手是 0.3.x 单进程版（当前形态）"
         if grep -q -- '-f any' "$HELPER" 2>/dev/null; then
             ok "助手带 -f any（sudo 认全部已录手指）"
         else
@@ -181,7 +187,7 @@ if [ -x "$HELPER" ]; then
         [ -f "${PYBIN}/fpearlypass/run.py" ] && ok "助手 Python 包在（${PYBIN}/fpearlypass）" \
                                             || bad "助手 Python 包缺失 —— 重跑 install.sh"
     else
-        warn "助手不是 0.3.0 单进程版（可能是旧的 pam-biometric-exec.sh）—— 重跑 install.sh"
+        warn "助手不是 0.3.x 单进程版（可能是旧的 pam-biometric-exec.sh）—— 重跑 install.sh"
     fi
 else
     bad "PAM 助手缺失 —— 跑本产品的 install.sh"

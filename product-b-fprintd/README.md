@@ -417,9 +417,9 @@ auth sufficient pam_exec.so stdout /usr/local/bin/fp-earlypass-helper
 | 路径 | 作用 |
 |---|---|
 | `/usr/lib/x86_64-linux-gnu/libfprint-2/tod-1/libpixelauth_pt2887.so` | TOD 驱动 |
-| `/usr/local/bin/fp-earlypass-helper` | PAM 助手 0.3.0（单进程：窗口上限 + 等待期间不显示 + 回车/Esc 转密码） |
+| `/usr/local/bin/fp-earlypass-helper` | PAM 助手 0.3.1（单进程：窗口上限 + 等待期间不显示 + 回车/Esc 转密码） |
 | `/usr/local/lib/fp-earlypass/fpearlypass/` | 助手用的 Python 包（`session.py` 等；只依赖系统 python3 标准库） |
-| `/usr/local/bin/fp-earlypass-set-window` | 调整指纹窗口秒数（3–60，默认 12） |
+| `/usr/local/bin/fp-earlypass-set-window` | 调整指纹窗口秒数（3–60，默认 20） |
 | `/etc/pam.d/sudo`、`sudo-i` | 各插 1 行 |
 | `/usr/local/bin/fprint-delete-finger`（及 `.py`） | 精确删单枚指纹（第 4.2 节） |
 | `/usr/libexec/fprintd`（`fprintd 1.94.3-1+pa1`） | 打过「重新登记」修复补丁的 fprintd（dpkg 装，`apt-mark hold`） |
@@ -442,7 +442,8 @@ sudo install -m 0755 build/libpixelauth_pt2887.so \
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
-| **0.3.0** | 2026-10-28 | **sudo 指纹等待体验改进（fpearlypass 单进程助手）**：窗口上限（默认 12 秒，`fp-earlypass-set-window` 可调）、等待期间按键不显示、回车/Esc 立即转密码、指纹通过立即通过（PAM 行**必须 sufficient**）、按错（驱动 no-match）立即转密码；已知限制见第 11 节 |
+| **0.3.1** | 2026-11-28 | **驱动「最近成功槽位优先」**：匹配成功后把槽位记到 `/var/lib/pixelauth-tod/last-slot`（保留最近 3 个，最近的在最前），下次 identify 按此排序候选（多枚指纹也"一按就过"，换手指也基本第一轮命中，实测 17 秒 → 2 秒）；fprintd 单元加 `StateDirectory` 以在 `ProtectSystem=strict` 下放行写入；默认窗口 12→20 秒（5 个候选逐个 arm，12 秒偏紧）；助手 `_kill_fp` 改杀**进程组**（不再残留 `fprintd-verify` 占设备 30 秒）；checkup 新增驱动版本判据 |
+| **0.3.0** | 2026-10-28 | **sudo 指纹等待体验改进（fpearlypass 单进程助手）**：窗口上限（`fp-earlypass-set-window` 可调；0.3.1 起默认 20 秒）、等待期间按键不显示、回车/Esc 立即转密码、指纹通过立即通过（PAM 行**必须 sufficient**）、按错（驱动 no-match）立即转密码；已知限制见第 11 节 |
 | 0.2.2 | 2026-10-01 | 修复「补丁漏装 libpam-fprintd → apt 依赖真空（已损坏个数>0，全部更新装不上）」：① apply 两包同装同 hold、revert 对称回滚 ② build.sh 收 libpam 产物与原版回滚包 ③ checkup 新增 [2b] apt 依赖完整性检查 ④ install.sh 幂等检查改为核对两包 |
 | 0.2.1 | 2026-10-01 | 删除工具规范化：安装为 `/usr/local/bin/fprint-delete-finger`（免后缀短名）+ 文档写透"GNOME 46 没有删单枚功能"的实证与用法 |
 | 0.2.0 | 2026-10-01 | ①「重新登记该手指」安全性修复（fprintd 补丁：删除推迟到检查通过后 + 同指豁免；RED/GREEN 实测验证）② sudo 助手改 `fprintd-verify -f any`，修复"只认第一根手指" ③ 新增 `tools/re-register-test.sh` 验收工具 ④ checkup 增加补丁与 `-f any` 检查 |
@@ -487,7 +488,7 @@ sudo 进不去？
 | 指纹**按下但没认出来**（驱动给出 no-match） | **立即**转密码 |
 | 等待期间按 **回车** / **Esc** | 立即转密码；按键不送给 sudo（**Ctrl-C 不保证**） |
 | 等待期间 | 终端不显示按键（助手把终端切到“不显示 + 非规范”，退出前恢复） |
-| 都不发生 | **窗口到点**（默认 12 秒）转密码 |
+| 都不发生 | **窗口到点**（默认 20 秒）转密码 |
 
 窗口：`sudo fp-earlypass-set-window N`（3–60 秒）。
 
@@ -495,7 +496,7 @@ sudo 进不去？
 1. **“按错之后再换正确手指按”不会被接受**。驱动在 sudo 会话里的一次验证只认一个结论；
    我们若“重开一轮”，被终止的那一轮会让设备无法重新武装（新一轮既不报错也不识别、黄灯常亮到窗口结束）。
    因此本版选择：**按错即转密码**，不重开。
-2. 驱动在“没按/按错”时要跑满约 29 秒才给出 no-match；窗口（默认 12 秒）通常先到，
+2. 驱动在“没按/按错”时要跑满约 29 秒才给出 no-match；窗口（默认 20 秒）通常先到，
    所以“按错”的直观表现是**等窗口到点**。想更快：`sudo fp-earlypass-set-window 6`（代价是手慢的人会被提前转密码）。
 3. **Ctrl-C 不能转密码**（被驱动/sudo 截获）；请用 **Esc 或回车**。
 4. **盲打的密码不会被助手“交给”sudo**：sudo 在 PAM 阶段自己持有终端，助手读不到。
@@ -505,3 +506,58 @@ sudo 进不去？
 - `/tmp/bioauth-pam.log`：每轮开始/结束与 `RESULT=`（不含任何用户输入）
 - `/tmp/fp-early-trace.log`：每轮结论（match / nomatch / window）与是否设备忙
 - `/tmp/.fp-early-*.out`：最近几次 `fprintd-verify` 的原始输出（判断是否 `AlreadyInUse`）
+
+
+---
+
+## 12. 0.3.1：驱动的「最近成功槽位优先」
+
+### 12.1 为什么需要
+
+这颗芯片**不做 1:N**（见 8.1）：`33 <槽位>` 一次只比一个槽位；换槽位要重新 arm，
+而 arm 会重置手指检测 —— **每换一个候选都要用户抬手重按**。
+所以录了 N 枚指纹时，一次 identify 最坏要让用户按 N 次。常用的那根手指若排在候选末尾，
+体感就是“按着不动、好久不过”。
+
+### 12.1.1 实测复核：芯片确实做不到"按一次走遍所有候选"（2026-11-28）
+
+用 `payload/tools/pa_probe.c` 的 `chain2` 模式直接对芯片做实验：
+
+1. 正常 `f2 + 33 10` arm，手指按住 → 0.4 秒后匹配槽位 10
+2. **不发 `f2`，只发 `33 11`** → 芯片回 `0x01`，此后轮询**全程 `f0`**（认为没有手指）
+3. `33 12 / 13 / 14 / 15` 结果相同
+
+结论：芯片的"手指落下"检测在每次 arm 时重置，**换槽位必须抬手重按**。
+"按一次遍历多槽位"在硬件上不成立，驱动无法绕过。
+
+### 12.2 改了什么
+
+- 驱动**每次匹配成功**后把命中槽位写入 `/var/lib/pixelauth-tod/last-slot`，
+  保留**最近 3 个**（最近的在最前）
+  （fprintd 单元是 `ProtectSystem=strict`，安装器会加
+  `StateDirectory=fprint pixelauth-tod` 放行写入）
+- 下次 identify 时按这份历史**重排候选**：最近成功的 3 个排在最前 ——
+  常用手指第一轮 arm 就命中，在几根常用手指之间切换也基本一轮过
+- 实测（5 枚指纹、窗口 25 秒）：首次 17 秒（学习槽位），之后稳定 **2 秒**
+
+### 12.3 配套修复
+
+- 助手超时/转密码时**杀整个进程组**（`start_new_session=True` + `os.killpg`）。
+  以前只 kill 外层 `timeout`，SIGKILL 不转发，`fprintd-verify` 会残留最多 30 秒占着设备，
+  紧接着重试容易撞“设备忙”。
+- `checkup.sh` 新增判据：驱动里是否含 `pixelauth-tod/last-slot`（即 0.3.1 驱动）。
+- **提示改为"驱动就绪后再显示"**（`session.py` 等 `Verify started` 再打印）：
+  芯片只在 arm 之后才认"手指落下"，提示一出现就按会撞在 arm 之前被当成没有手指，
+  第一轮白白浪费 —— 这是"换手指总要按好几次"的真正来源。
+- 助手等待期间**每 1.6 秒提示**「↳ 没识别到：请立刻抬手再按，然后连续重复」——
+  交错着给短提示「继续抬手 / 按下」。注意：**不要等提示再按**，按提示出现后再按
+  就已经落后一个候选；正确节奏是「抬手—按下—抬手—按下」连续做。
+
+### 12.4 升级与回滚
+
+```bash
+sudo ./install.sh --yes        # prebuilt 驱动已带该优化
+sudo ./payload/checkup.sh      # 应全绿
+```
+
+回滚：`recover.sh` 会同时移除 `20-pixelauth-state.conf` 并还原旧驱动。

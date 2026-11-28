@@ -89,6 +89,8 @@ case "$ACTION" in
           *)  echo "  ⏭  当前不是补丁版，跳过（版本：${FPV:-未装}）" ;;
       esac
 
+      rm -f /etc/systemd/system/fprintd.service.d/20-pixelauth-state.conf
+      systemctl daemon-reload 2>/dev/null || true
       systemctl restart fprintd 2>/dev/null || true
       echo
       echo "============================================================"

@@ -62,7 +62,7 @@ echo
 echo "[状态]"
 printf '  TOD 驱动    : '; [ -f "$TOD_SO" ] && echo "已装（$(stat -c%s "$TOD_SO") 字节）" || echo "未装"
 printf '  PAM 助手    : '; if [ -x "$HELPER_DST" ]; then
-    [ -f "${PYBIN_DST}/fpearlypass/run.py" ] && echo "已装（0.3.0 单进程版 ✓）" || echo "已装（★ 缺 Python 包）"
+    [ -f "${PYBIN_DST}/fpearlypass/run.py" ] && echo "已装（0.3.x 单进程版 ✓）" || echo "已装（★ 缺 Python 包）"
 else echo "未装"; fi
 printf '  sudo 接线   : '; PAMOK=1; for s in sudo sudo-i; do grep -qF 'fp-earlypass-helper' "/etc/pam.d/$s" 2>/dev/null || PAMOK=0; done
 [ "$PAMOK" = 1 ] && echo "已接线" || echo "未接线"
@@ -121,10 +121,20 @@ else
 fi
 echo "  ✅ ${TOD_SO}（$(stat -c%s "$TOD_SO") 字节）"
 
+# ★ 0.3.1：驱动要写"上次成功槽位"（/var/lib/pixelauth-tod/last-slot）。
+#   fprintd 单元是 ProtectSystem=strict，必须用 StateDirectory 显式放行。
+install -d -m 0755 /etc/systemd/system/fprintd.service.d
+cat > /etc/systemd/system/fprintd.service.d/20-pixelauth-state.conf <<'CONF'
+[Service]
+StateDirectory=fprint pixelauth-tod
+CONF
+systemctl daemon-reload
+echo "  ✅ fprintd StateDirectory（pixelauth-tod）"
+
 # --------------------------------------------------------------- 2 助手
 echo
 echo "############################################################"
-echo "# 2/5：PAM 助手（0.3.0 单进程版）"
+echo "# 2/5：PAM 助手（0.3.x 单进程版）"
 echo "############################################################"
 for d in /usr/local /usr/local/bin; do
     [ "$(stat -c '%U' "$d")" = root ] || { echo "ERROR: ${d} 属主不是 root（提权风险），拒绝安装"; exit 1; }
@@ -245,6 +255,7 @@ cat <<EOF
    sudo cp -p ${BACKUP_DIR}/fp-earlypass-helper.orig ${HELPER_DST} 2>/dev/null
    sudo rm -rf ${PYBIN_DST} ${SETWIN_DST}
    sudo cp -p ${BACKUP_DIR}/libpixelauth_pt2887.so.orig ${TOD_SO} 2>/dev/null
+   sudo rm -f /etc/systemd/system/fprintd.service.d/20-pixelauth-state.conf && sudo systemctl daemon-reload
    sudo ./payload/fprintd-patch/install-fprintd-patched.sh revert   # 还原原版 fprintd + libpam-fprintd
    （PAM 行的原文件也在 ${BACKUP_DIR}/ 下）
 
